@@ -1,0 +1,11 @@
+{
+  "name": "web-games",
+  "private": true,
+  "description": "ブラウザで遊べるミニゲーム集（テストのための設定だけが入っている。ゲーム本体はこれを使わない）",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}
