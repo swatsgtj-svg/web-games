@@ -175,15 +175,19 @@ let targetX = null;        // 指（またはマウス）の横の位置。さ�
 let activePointer = null;  // いまプレイヤーを動かしている指の番号
 
 // パソコン：矢印キー（A / D キーでもOK）
+// Caps Lock や Shift で大文字（'A' / 'D'）になっても同じように動くよう、
+// キーの名前を小文字にそろえてから比べる
 window.addEventListener('keydown', (event) => {
-  if (event.key === 'ArrowLeft' || event.key === 'a') keys.left = true;
-  if (event.key === 'ArrowRight' || event.key === 'd') keys.right = true;
+  const key = event.key.toLowerCase();
+  if (key === 'arrowleft' || key === 'a') keys.left = true;
+  if (key === 'arrowright' || key === 'd') keys.right = true;
   if (mode === 'human' && event.key.startsWith('Arrow')) event.preventDefault(); // 矢印キーで画面がスクロールしないように
 });
 
 window.addEventListener('keyup', (event) => {
-  if (event.key === 'ArrowLeft' || event.key === 'a') keys.left = false;
-  if (event.key === 'ArrowRight' || event.key === 'd') keys.right = false;
+  const key = event.key.toLowerCase();
+  if (key === 'arrowleft' || key === 'a') keys.left = false;
+  if (key === 'arrowright' || key === 'd') keys.right = false;
 });
 
 // キーや指の状態を「なにも押していない」にもどす
