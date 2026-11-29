@@ -2,7 +2,7 @@
 // `npm test` を実行すると、この設定を読んで tests/ の中のテストを動かす。
 const { defineConfig } = require('@playwright/test');
 
-const PORT = 4173;
+const PORT = 4173; // テスト用サーバーの番号（tests/server.js と同じ）
 
 module.exports = defineConfig({
   testDir: './tests',
@@ -17,7 +17,7 @@ module.exports = defineConfig({
   webServer: {
     command: 'node tests/server.js',
     url: `http://localhost:${PORT}/`,
-    reuseExistingServer: true,
+    reuseExistingServer: false, // ほかのサーバーがこの番号を使っていたら、まちがえて使わずにエラーで知らせる
   },
   // 同じテストを「パソコンの大きさ」と「スマホの大きさ」の2回動かす
   projects: [

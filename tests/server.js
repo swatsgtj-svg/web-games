@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..'); // リポジトリのいちばん上のフォルダ
-const PORT = Number(process.env.PORT) || 4173;
+const PORT = 4173; // playwright.config.js と同じ番号にしておく
 
 // ファイルの種類（拡張子）ごとに、ブラウザに伝える「中身の種類」
 const TYPES = {
@@ -20,7 +20,15 @@ const TYPES = {
 
 http.createServer((req, res) => {
   // URL の「?test=1」などをのぞいて、ファイルの場所だけにする
-  let urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  } catch (e) {
+    // 「%」のあとが正しくないなど、読めない URL のときはサーバーを止めずに断る
+    res.writeHead(400);
+    res.end('bad request');
+    return;
+  }
   if (urlPath.endsWith('/')) urlPath += 'index.html';
   const filePath = path.join(ROOT, urlPath);
 

@@ -826,6 +826,7 @@ if (new URLSearchParams(location.search).get('test') === '1') {
       const first = brain.historyStep === 1 ? brain.history.slice(0, 20) : [];
       return {
         episodes: brain.episodes,
+        epsilon: brain.epsilon, // 冒険する確率（保存して読みこんだら同じ値にもどるはず）
         firstAverage: first.length ? first.reduce((a, b) => a + b, 0) / first.length : null,
         recentAverage: recentAverage(brain),
       };

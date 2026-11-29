@@ -148,13 +148,14 @@ test('基準4：🍓を取ると +50 が表示され、スコアに足される'
   await startQuiet(page);
   await page.evaluate(() => window.dodgeTest.dropBerry());
 
-  // 「+50」の文字が1つ表示される（canvas の絵は読めないので、表示中の数で確かめる）
-  await expect.poll(async () => (await gameState(page)).popups, { timeout: 3000 }).toBe(1);
-
-  // スコア = 生き残った時間の点 + 50 になっている
+  // 🍓が取られるまで待つ
+  await expect.poll(async () => (await gameState(page)).berries, { timeout: 3000 }).toBe(0);
   const s = await gameState(page);
+
+  // 「+50」の文字が1つ表示されている（canvas の絵は読めないので、表示中の数で確かめる。0.8秒で消えるので、取った直後に見る）
+  expect(s.popups).toBe(1);
+  // スコア = 生き残った時間の点 + 50 になっている
   expect(s.score - Math.floor(s.elapsed * 10)).toBe(50);
-  expect(s.berries).toBe(0); // 取った🍓は消えている
   // 画面のスコア欄にも反映されている
   await expect.poll(async () => Number(await page.locator('#score').textContent())).toBeGreaterThanOrEqual(50);
 });
@@ -238,6 +239,8 @@ test('基準7：AIモードで練習を続けると、直近20回の平均が最
   const seconds = ((Date.now() - startTime) / 1000).toFixed(1);
 
   const stats = await aiStats(page);
+  // 練習が多すぎて記録がまとめられると「最初の20回」が分からなくなるので、そうなっていないことを先に確かめる
+  expect(stats.firstAverage).not.toBeNull();
   // 結果を表示しておく（npm test の出力で、どれくらい上手くなったかが見える）
   console.log(`  AIの練習 ${stats.episodes}回（${seconds}秒）：最初の20回の平均 ${stats.firstAverage.toFixed(1)} → 直近20回の平均 ${stats.recentAverage.toFixed(1)}`);
   expect(stats.recentAverage).toBeGreaterThan(stats.firstAverage);
@@ -249,8 +252,12 @@ test('基準8：AIの学習結果を保存し、ページを開き直しても�
   await press(page, page.locator('[data-speed="max"]'), isMobile);
   await expect.poll(async () => (await aiStats(page)).episodes, { timeout: 20 * 1000 }).toBeGreaterThanOrEqual(30);
 
+  // 早さを ×1 にもどす。最速のままだと、保存ボタンを押すまでのあいだに
+  // 自動保存（50回ごと）が入って、保存ボタンがこわれていても気づけないことがあるため
+  await press(page, page.locator('[data-speed="1"]'), isMobile);
+
   // 「保存」ボタンを押すと、ブラウザの保存場所（localStorage）に学習結果が入る。
-  // 自動保存（50回ごと）とまざらないように、先に保存場所を空にしておく
+  // 自動保存とまざらないように、先に保存場所を空にしておく
   await page.evaluate(() => localStorage.removeItem('dodge-ai-v2'));
   await press(page, page.locator('#ai-save-button'), isMobile);
   await expect(page.locator('#ai-message')).toHaveText('保存しました');
@@ -271,6 +278,8 @@ test('基準8：AIの学習結果を保存し、ページを開き直しても�
   await press(page, page.locator('#ai-button'), isMobile);
   await expect(page.locator('#ai-episodes')).toHaveText(String(saved.episodes));
   await expect(page.locator('#ai-best')).toHaveText(String(saved.best));
+  // 冒険する確率（ε）も、保存したときと同じ値から続く（学習の進み具合がもどっている）
+  expect((await aiStats(page)).epsilon).toBeCloseTo(saved.epsilon, 10);
 });
 
 // ===== おまけ：普通に遊ぶときは、テスト用の入口がない =====
