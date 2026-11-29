@@ -227,7 +227,7 @@ test('基準6：タブを切りかえると一時停止し、再開すると続�
 
 // ===== 基準7 =====
 // AIの練習を「最速」で300回させるので、ほかのテストより時間がかかる（数秒〜30秒くらい）。
-test('基準7：AIモードで練習を続けると、直近20回の平均が最初の20回の平均より上がる', async ({ page, isMobile }) => {
+test('基準7：AIモードで練習を続けると、直近20回の平均が最初の20回の平均の1.5倍より上になる', async ({ page, isMobile }) => {
   test.setTimeout(120 * 1000); // このテストだけ、待ち時間の上限を2分にする
 
   await press(page, page.locator('#ai-button'), isMobile);
@@ -243,7 +243,9 @@ test('基準7：AIモードで練習を続けると、直近20回の平均が最
   expect(stats.firstAverage).not.toBeNull();
   // 結果を表示しておく（npm test の出力で、どれくらい上手くなったかが見える）
   console.log(`  AIの練習 ${stats.episodes}回（${seconds}秒）：最初の20回の平均 ${stats.firstAverage.toFixed(1)} → 直近20回の平均 ${stats.recentAverage.toFixed(1)}`);
-  expect(stats.recentAverage).toBeGreaterThan(stats.firstAverage);
+  // 「少しでも上がればよい」だと、学習がこわれていても偶然合格することがあるので、
+  // 最初の20回の平均の1.5倍より上になっていることを確かめる
+  expect(stats.recentAverage).toBeGreaterThan(stats.firstAverage * 1.5);
 });
 
 // ===== 基準8 =====
