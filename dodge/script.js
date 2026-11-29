@@ -775,3 +775,60 @@ document.getElementById('retry-button').addEventListener('click', startGame);
 document.getElementById('ai-button').addEventListener('click', startAi);
 window.addEventListener('resize', resize);
 resize();
+
+// ===== テスト用の入口（URL に ?test=1 を付けたときだけ使える） =====
+// 💩はランダムに落ちてくるので、自動テストでは結果が毎回変わってしまう。
+// そこでテストのときだけ「💩を決まった場所に落とす」などができる道具を用意する。
+// ?test=1 がない普通のときは、ここは何もしない（ゲームの動きは変わらない）。
+// 使い方の例：ブラウザで dodge/index.html?test=1 を開き、テストから window.dodgeTest.startQuiet() を呼ぶ
+if (new URLSearchParams(location.search).get('test') === '1') {
+  window.dodgeTest = {
+    // 「自分で遊ぶ」を始めて、💩と🍓が自動では出てこないようにする。
+    // 出てくるまでの残り時間を Infinity（無限大）にすると、いつまでたっても 0 にならない
+    startQuiet() {
+      startGame();
+      spawnTimer = Infinity;
+      berryTimer = Infinity;
+    },
+
+    // 横の位置 x（省略するとプレイヤーの真ん中）に、プレイヤーの頭のすぐ上から💩を1つ落とす
+    dropRock(x = player.x) {
+      const r = player.size * 0.5;
+      rocks.push({ x: x, y: player.y - r * 2, r: r, speed: fallSpeed() });
+    },
+
+    // 同じように🍓を1つ落とす
+    dropBerry(x = player.x) {
+      const r = player.size * 0.4;
+      berries.push({ x: x, y: player.y - r * 2, r: r, speed: fallSpeed() * 0.75 });
+    },
+
+    // いまのゲームのようすを、テストから読める形で返す
+    state() {
+      return {
+        mode: mode,
+        playing: playing,
+        paused: paused,
+        elapsed: elapsed,
+        score: currentScore(),
+        playerX: player.x,
+        playerSize: player.size,
+        width: width,
+        rocks: rocks.length,
+        berries: berries.length,
+        popups: popups.length, // 「+50」の文字を表示している数
+      };
+    },
+
+    // AI の練習の記録（「最初の20回の平均」と「直近20回の平均」をくらべるため）
+    aiStats() {
+      // history は、練習が2000回をこえるまでは「1回ごとのスコア」が並んでいる
+      const first = brain.historyStep === 1 ? brain.history.slice(0, 20) : [];
+      return {
+        episodes: brain.episodes,
+        firstAverage: first.length ? first.reduce((a, b) => a + b, 0) / first.length : null,
+        recentAverage: recentAverage(brain),
+      };
+    },
+  };
+}
