@@ -291,3 +291,188 @@ test('おまけ：?test=1 を付けないと、テスト用の入口は使えな
   // ふつうのスタート画面が出ている
   await expect(page.locator('#screen-start')).toBeVisible();
 });
+
+// ===== 「ナイス！」演出（docs/dodge/feature-nice.md の「6. 完成の基準」） =====
+// すきまは、当たり判定（見た目の85%）どうしのすきまで測る。
+// 「すきま ≤ プレイヤーの大きさ × 0.2」なら、ぎりぎり（dodge/script.js の NICE_GAP_RATIO）。
+// テスト用の入口の dropRockBeside(すきまの倍率, 向き) で、プレイヤーの横にちょうどそのすきまで💩を落とす。
+
+// 💩が全部なくなる（画面の下まで落ちきる）まで待つ
+async function waitRocksGone(page) {
+  await expect.poll(async () => (await gameState(page)).rocks, { timeout: 5000 }).toBe(0);
+}
+
+// ゲームの中の時間が seconds 秒すすむまで待つ（ページの中で待つので、待ち時間がずれにくい）
+function waitGameTime(page, seconds) {
+  return page.evaluate((seconds) => new Promise((resolve) => {
+    const start = window.dodgeTest.state().elapsed;
+    function check() {
+      if (window.dodgeTest.state().elapsed - start >= seconds) resolve();
+      else requestAnimationFrame(check);
+    }
+    check();
+  }), seconds);
+}
+
+// スコアのうち「生き残った時間の点」以外のぶん（いちご・ナイスのボーナス）
+function bonusOf(s) {
+  return s.score - Math.floor(s.elapsed * 10);
+}
+
+test('ナイス1：ぎりぎりでよけたとき、「ナイス！」が表示され、スコアが +5点される', async ({ page }) => {
+  // 右がわ・左がわ、すきまが小さいとき（見た目では重なっていそうなくらい）・0.2倍のすぐ内がわのとき
+  // （ちょうど 0.2倍だと、小数の計算のごくわずかな誤差でどちらにも転ぶので、0.19倍で確かめる）
+  for (const [gap, side] of [[0.1, 1], [0.1, -1], [0.01, 1], [0.19, -1]]) {
+    await startQuiet(page);
+    await page.evaluate(([gap, side]) => window.dodgeTest.dropRockBeside(gap, side), [gap, side]);
+    await expect.poll(async () => (await gameState(page)).niceCount, { timeout: 3000 }).toBe(1);
+    const s = await gameState(page);
+    expect(s.playing).toBe(true);    // 当たっていない
+    expect(s.nicePopups).toBe(1);    // 「ナイス！」が表示されている（0.8秒で消えるので、起きた直後に見る）
+    expect(bonusOf(s)).toBe(5);      // +5点
+    await expect.poll(async () => Number(await page.locator('#score').textContent())).toBeGreaterThanOrEqual(5);
+    await waitRocksGone(page);
+  }
+});
+
+test('ナイス2：ぎりぎりではない（離れている）ときは表示されず、点数も増えない', async ({ page }) => {
+  // 0.2倍のすぐ外がわ、大きく離れているとき
+  for (const [gap, side] of [[0.21, 1], [0.21, -1], [1, 1]]) {
+    await startQuiet(page);
+    await page.evaluate(([gap, side]) => window.dodgeTest.dropRockBeside(gap, side), [gap, side]);
+    await waitRocksGone(page);
+    const s = await gameState(page);
+    expect(s.playing).toBe(true);
+    expect(s.niceCount).toBe(0);
+    expect(s.nicePopupCount).toBe(0);
+    expect(bonusOf(s)).toBe(0);
+  }
+});
+
+test('ナイス3：当たったときは「ナイス！」が表示されない（ゲームオーバーになる）', async ({ page }) => {
+  // 真上と、当たり判定がほんの少し重なるくらいの横（すきまがマイナス）
+  for (const drop of ['center', 'edge']) {
+    await startQuiet(page);
+    await page.evaluate((drop) => {
+      if (drop === 'center') window.dodgeTest.dropRock();
+      else window.dodgeTest.dropRockBeside(-0.02, 1);
+    }, drop);
+    await expect(page.locator('#screen-over')).toBeVisible({ timeout: 3000 });
+    const s = await gameState(page);
+    expect(s.playing).toBe(false);
+    expect(s.niceCount).toBe(0);
+    expect(s.nicePopupCount).toBe(0);
+  }
+});
+
+test('ナイス4：1つの💩では、「ナイス！」は1回しか起きない', async ({ page }) => {
+  await startQuiet(page);
+  await page.evaluate(() => window.dodgeTest.dropRockBeside(0.1, 1));
+  // 💩が画面の下まで落ちきるまで見ていても、1回のまま
+  await waitRocksGone(page);
+  const s = await gameState(page);
+  expect(s.niceCount).toBe(1);
+  expect(s.nicePopupCount).toBe(1);
+  expect(bonusOf(s)).toBe(5);
+});
+
+test('ナイス5：0.5秒以内に続けて起きたときは、表示は1つにまとまり、点数は起きた回数ぶん増える', async ({ page }) => {
+  // (1) 左右に同時に2つ → 同時に起きる
+  await startQuiet(page);
+  await page.evaluate(() => {
+    window.dodgeTest.dropRockBeside(0.1, 1);
+    window.dodgeTest.dropRockBeside(0.1, -1);
+  });
+  await waitRocksGone(page);
+  let s = await gameState(page);
+  expect(s.niceCount).toBe(2);
+  expect(s.nicePopupCount).toBe(1); // 表示は1つ
+  expect(bonusOf(s)).toBe(10);      // 点数は 2回ぶん
+
+  // (2) 0.2秒ずらして2つ → 0.5秒以内なので、まとまる
+  await startQuiet(page);
+  await page.evaluate(() => window.dodgeTest.dropRockBeside(0.1, 1));
+  await waitGameTime(page, 0.2);
+  await page.evaluate(() => window.dodgeTest.dropRockBeside(0.1, -1));
+  await waitRocksGone(page);
+  s = await gameState(page);
+  expect(s.niceCount).toBe(2);
+  expect(s.nicePopupCount).toBe(1);
+  expect(bonusOf(s)).toBe(10);
+
+  // (3) 0.7秒ずらして2つ → 0.5秒よりあとなので、表示は2回
+  await startQuiet(page);
+  await page.evaluate(() => window.dodgeTest.dropRockBeside(0.1, 1));
+  await waitGameTime(page, 0.7);
+  await page.evaluate(() => window.dodgeTest.dropRockBeside(0.1, -1));
+  await waitRocksGone(page);
+  s = await gameState(page);
+  expect(s.niceCount).toBe(2);
+  expect(s.nicePopupCount).toBe(2);
+  expect(bonusOf(s)).toBe(10);
+});
+
+test('ナイス6：AIモードでは「ナイス！」が表示されず、AIのスコアもごほうびも変わらない', async ({ page, isMobile }) => {
+  // AIのごほうびを記録する。ai.js の learn()（ごほうびで表を書きかえる関数）を、記録してから本物を呼ぶものに取りかえる
+  await page.evaluate(() => {
+    window.rewards = [];
+    const realLearn = window.learn;
+    window.learn = (brain, state, action, reward, nextState) => {
+      window.rewards.push(reward);
+      return realLearn(brain, state, action, reward, nextState);
+    };
+  });
+  await press(page, page.locator('#ai-button'), isMobile);
+  await press(page, page.locator('[data-speed="max"]'), isMobile);
+
+  // しばらく練習させながら、ようすを何度も見る
+  let nearMisses = 0;
+  const badScores = [];
+  const startTime = Date.now();
+  while (Date.now() - startTime < 4000) {
+    const s = await gameState(page);
+    expect(s.mode).toBe('ai');
+    expect(s.nicePopups).toBe(0); // 「ナイス！」は表示されない
+    expect(s.niceCount).toBe(0);
+    nearMisses = Math.max(nearMisses, s.nearMissCount);
+    // AIのスコア = 生き残った時間の点 + 🍓50点 × 個数 のまま（+5点が入ると50で割り切れなくなる）
+    if (bonusOf(s) % 50 !== 0) badScores.push(s);
+    await page.waitForTimeout(50);
+  }
+  // AIも、ぎりぎりでよける場面はあった（それでも表示も点数も出ていない）
+  expect(nearMisses).toBeGreaterThan(0);
+  expect(badScores).toEqual([]);
+
+  // ごほうびは今までどおり：生き残り +1（🍓をとったら +30 ずつ追加）か、当たったら -100 だけ
+  const rewards = await page.evaluate(() => window.rewards);
+  expect(rewards.length).toBeGreaterThan(100);
+  const unknown = rewards.filter((r) => !(r === -100 || (r >= 1 && (r - 1) % 30 === 0)));
+  expect(unknown).toEqual([]);
+});
+
+test('ナイス7：スマホ幅（375px）でも「ナイス！」の表示がはみ出さない', async ({ page }) => {
+  // 画面の左はし・まん中・右はしで「ナイス！」を出して、文字がゲーム画面の中に収まっているかを調べる
+  for (const where of ['left', 'center', 'right']) {
+    await startQuiet(page);
+    const s0 = await gameState(page);
+    const x = where === 'left' ? 0 : where === 'right' ? s0.width : s0.width / 2;
+    await page.evaluate((x) => window.dodgeTest.movePlayerTo(x), x);
+    // はしにいるときは、画面の内がわに💩を落とす
+    const side = where === 'right' ? -1 : 1;
+    await page.evaluate((side) => window.dodgeTest.dropRockBeside(0.1, side), side);
+    await expect.poll(async () => (await gameState(page)).nicePopups, { timeout: 3000 }).toBe(1);
+
+    const s = await gameState(page);
+    const boxes = await page.evaluate(() => window.dodgeTest.niceTextBoxes());
+    expect(boxes.length).toBe(1);
+    expect(boxes[0].left).toBeGreaterThanOrEqual(0);
+    expect(boxes[0].right).toBeLessThanOrEqual(s.width);
+    // ページ全体も横にはみ出していない
+    const sizes = await page.evaluate(() => ({
+      pageWidth: document.documentElement.scrollWidth,
+      screenWidth: window.innerWidth,
+    }));
+    expect(sizes.pageWidth).toBeLessThanOrEqual(sizes.screenWidth);
+    await waitRocksGone(page);
+  }
+});
