@@ -13,6 +13,13 @@ const BERRY_INTERVAL_MIN = 2;           // いちごが出てくる間かく（�
 const BERRY_INTERVAL_MAX = 4;           // いちごが出てくる間かく（秒）の最大
 const POPUP_TIME = 0.8;                 // 「+50」の文字を表示する秒数
 
+// ----- 「ナイス！」（ぎりぎりでよけたとき）の設定 -----
+// 💩とプレイヤーの「すきま」は、当たり判定（見た目の85%）どうしのすきまで測る（hits() と同じ測り方）
+const NICE_GAP_RATIO = 0.2;   // すきまが「プレイヤーの大きさ × この数」以下なら、ぎりぎり
+const NICE_SCORE = 5;         // ぎりぎりでよけたときにもらえるスコア
+const NICE_POPUP_TIME = 0.8;  // 「ナイス！」の文字を表示する秒数
+const NICE_MERGE_TIME = 0.5;  // 前の「ナイス！」が出てからこの秒数以内なら、表示を1つにまとめる（点数は回数ぶん足す）
+
 // ----- AIモードの設定 -----
 const AI_WORLD_WIDTH = 360;   // AI が練習する「仮想の画面」の幅。画面サイズが違っても学習結果を同じに使えるように固定
 const AI_WORLD_HEIGHT = 640;  // 仮想の画面の高さ
@@ -75,9 +82,12 @@ const player = { x: 0, y: 0, size: 0 }; // x は真ん中の位置
 let rocks = [];                          // 落ちてくる💩の一覧 { x, y, r, speed }
 let berries = [];                        // 落ちてくるいちごの一覧 { x, y, r, speed }
 let berryTimer = 0;                      // 次のいちごを出すまでの残り時間（秒）
-let bonus = 0;                           // いちごでもらったスコアの合計
+let bonus = 0;                           // いちごと「ナイス！」でもらったスコアの合計
 let berriesCaught = 0;                   // さっきの計算でとったいちごの数（AIのごほうび用）
-let popups = [];                         // 「+50」の文字の一覧 { x, y, time }
+let popups = [];                         // 「+50」「ナイス！」の文字の一覧 { x, y, time, text, nice }
+let niceCount = 0;                       // 今回のゲームで「ナイス！」が起きた回数（テストで使う）
+let nicePopupCount = 0;                  // 今回のゲームで「ナイス！」の文字を出した回数（まとめたぶんは数えない。テストで使う）
+let nearMissCount = 0;                   // ぎりぎりでよけた回数。AIモードでも数える（AIモードでは点も文字も出さないことをテストで確かめるため）
 
 // ----- AIモードの状態 -----
 let brain = loadBrain();   // AI の頭脳（保存したものがあれば続きから）
@@ -294,6 +304,8 @@ function spawnRock() {
     y: -r,
     r: r,
     speed: fallSpeed() * (0.8 + Math.random() * 0.4), // 1つずつ少しだけ速さを変える
+    minGap: Infinity, // プレイヤーにいちばん近づいたときのすきま（「ナイス！」の判定用）
+    passed: false,    // もうプレイヤーの横を通りすぎて、判定がすんだか
   });
 }
 
@@ -315,9 +327,12 @@ function berryInterval() {
 
 // ===== 当たり判定 =====
 // 💩やいちご（円）とプレイヤー（四角）が重なっているかを調べる。
-// 見た目より少し小さめにして、「当たってないのに！」を減らす。
-function hits(rock) {
-  const half = player.size / 2 * 0.85;
+// 見た目より少し小さめ（85%）にして、「当たってないのに！」を減らす。
+const HIT_RATIO = 0.85; // 当たり判定の大きさ（見た目の何倍か）
+
+// 円と四角の「すきま」（px）を返す。0より小さければ重なっている（当たっている）
+function gapTo(rock) {
+  const half = player.size / 2 * HIT_RATIO;
   const cx = player.x;
   const cy = player.y + player.size / 2;
   // 四角の中で、円の中心にいちばん近い点を探す
@@ -325,8 +340,19 @@ function hits(rock) {
   const nearY = Math.min(Math.max(rock.y, cy - half), cy + half);
   const dx = rock.x - nearX;
   const dy = rock.y - nearY;
-  const r = rock.r * 0.85;
-  return dx * dx + dy * dy < r * r;
+  // 「いちばん近い点までの長さ」から円の半径を引いたものが、すきま
+  return Math.sqrt(dx * dx + dy * dy) - rock.r * HIT_RATIO;
+}
+
+function hits(rock) {
+  return gapTo(rock) < 0;
+}
+
+// 💩がプレイヤーの横を通りすぎたか（💩の当たり判定の上の端が、プレイヤーの当たり判定の下の端より下に来たか）。
+// 💩は下にしか動かないので、ここまで来たらもう当たることはない
+function rockPassed(rock) {
+  const bottom = player.y + player.size / 2 + player.size / 2 * HIT_RATIO;
+  return rock.y - rock.r * HIT_RATIO > bottom;
 }
 
 // ===== ゲームの世界を進める（人間モードとAIモードで共通） =====
@@ -347,11 +373,10 @@ function stepWorld(dt) {
     spawnTimer += spawnInterval();
   }
 
-  // 玉を落とす。画面の下まで行ったものは消す
+  // 玉を落とす。画面の下まで行ったものは、「ナイス！」の判定をすませてから、この関数の最後で消す
   for (const rock of rocks) {
     rock.y += rock.speed * dt;
   }
-  rocks = rocks.filter((rock) => rock.y - rock.r < height);
 
   // 時間が来たらいちごを出す
   berryTimer -= dt;
@@ -368,7 +393,7 @@ function stepWorld(dt) {
       berry.caught = true;
       berriesCaught += 1;
       bonus += BERRY_SCORE;
-      popups.push({ x: player.x, y: player.y - player.size * 0.3, time: POPUP_TIME }); // 頭の少し上に出す
+      popups.push({ x: player.x, y: player.y - player.size * 0.3, time: POPUP_TIME, text: `+${BERRY_SCORE}`, nice: false }); // 頭の少し上に出す
     }
   }
   // とったものと、画面の下まで行ったものは消す
@@ -381,7 +406,37 @@ function stepWorld(dt) {
   }
   popups = popups.filter((popup) => popup.time > 0);
 
-  return rocks.some(hits);
+  const hit = rocks.some(hits);
+  if (!hit) checkNearMisses(); // 当たったとき（ゲームオーバー）は「ナイス！」を出さない
+  // 画面の下まで行った💩を消す。判定より先に消すと、速い💩が判定されないまま消えてしまうので、判定のあとで消す
+  rocks = rocks.filter((rock) => rock.y - rock.r < height);
+  return hit;
+}
+
+// 「ナイス！」の判定。💩ごとに、いちばん近づいたときのすきまを覚えておき、
+// プレイヤーの横を通りすぎたときに1回だけ「ぎりぎりだったか」を調べる
+function checkNearMisses() {
+  for (const rock of rocks) {
+    if (rock.passed) continue; // 1つの💩では1回だけ
+    rock.minGap = Math.min(rock.minGap, gapTo(rock));
+    if (!rockPassed(rock)) continue;
+    rock.passed = true;
+    if (rock.minGap <= player.size * NICE_GAP_RATIO) {
+      nearMissCount += 1;
+      if (mode !== 'ai') nice(); // AIモードでは、文字も点数も出さない
+    }
+  }
+}
+
+// ぎりぎりでよけたときの「ナイス！」。点数は毎回足し、文字は続けて起きたら1つにまとめる
+function nice() {
+  niceCount += 1;
+  bonus += NICE_SCORE;
+  const recent = popups.find((popup) => popup.nice && popup.time > NICE_POPUP_TIME - NICE_MERGE_TIME);
+  if (recent) return; // 0.5秒以内に出したばかりの「ナイス！」があれば、新しい文字は出さない
+  nicePopupCount += 1;
+  // 「+50」と同じように、頭の少し上に出す
+  popups.push({ x: player.x, y: player.y - player.size * 0.3, time: NICE_POPUP_TIME, text: 'ナイス！', nice: true });
 }
 
 // 新しい挑戦のために、世界を最初の状態にもどす
@@ -391,6 +446,9 @@ function resetWorld() {
   popups = [];
   bonus = 0;
   berriesCaught = 0;
+  niceCount = 0;
+  nicePopupCount = 0;
+  nearMissCount = 0;
   elapsed = 0;
   spawnTimer = 0.5;
   berryTimer = 1.5;
@@ -735,14 +793,15 @@ function draw(crashed = false) {
   // 💩に当たったときは、目を回した顔にする
   drawEmoji(crashed ? '😵' : '😀', player.x, cy, s * 1.1);
 
-  // いちごをとったときの「+50」
-  ctx.font = `bold ${Math.round(s * 0.5)}px system-ui, sans-serif`;
+  // いちごをとったときの「+50」と、ぎりぎりでよけたときの「ナイス！」
+  ctx.font = popupFont();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const popup of popups) {
-    ctx.globalAlpha = popup.time / POPUP_TIME; // 時間がたつほど薄くなる（1 = はっきり、0 = 見えない）
+    // 時間がたつほど薄くなる（1 = はっきり、0 = 見えない）
+    ctx.globalAlpha = popup.time / (popup.nice ? NICE_POPUP_TIME : POPUP_TIME);
     ctx.fillStyle = '#ffd84d';
-    ctx.fillText(`+${BERRY_SCORE}`, popup.x, popup.y);
+    ctx.fillText(popup.text, popupDrawX(popup), popup.y);
   }
   ctx.globalAlpha = 1;
 
@@ -756,6 +815,20 @@ function draw(crashed = false) {
     ctx.textAlign = 'right';
     ctx.fillText(String(currentScore()), width - 12, 12);
   }
+}
+
+// 「+50」「ナイス！」の文字の書体と大きさ
+function popupFont() {
+  return `bold ${Math.round(player.size * 0.5)}px system-ui, sans-serif`;
+}
+
+// 文字を描く横の位置。「ナイス！」は「+50」より横に長いので、
+// プレイヤーが画面のはしにいても文字が画面からはみ出さないように、内側へ寄せる
+function popupDrawX(popup) {
+  if (!popup.nice) return popup.x;
+  ctx.font = popupFont();
+  const half = ctx.measureText(popup.text).width / 2; // 文字の幅の半分
+  return Math.min(Math.max(popup.x, half), width - half);
 }
 
 // 絵文字を、(x, y) が真ん中になるように size の大きさで描く
@@ -794,7 +867,32 @@ if (new URLSearchParams(location.search).get('test') === '1') {
     // 横の位置 x（省略するとプレイヤーの真ん中）に、プレイヤーの頭のすぐ上から💩を1つ落とす
     dropRock(x = player.x) {
       const r = player.size * 0.5;
-      rocks.push({ x: x, y: player.y - r * 2, r: r, speed: fallSpeed() });
+      rocks.push({ x: x, y: player.y - r * 2, r: r, speed: fallSpeed(), minGap: Infinity, passed: false });
+    },
+
+    // プレイヤーの横（side: 1 = 右、-1 = 左）に、当たり判定どうしのすきまが
+    // 「プレイヤーの大きさ × gapRatio」になる位置へ💩を1つ落とす（「ナイス！」のテスト用）
+    dropRockBeside(gapRatio, side = 1) {
+      const r = player.size * 0.5;
+      const gap = player.size * gapRatio;
+      const x = player.x + side * (player.size / 2 * HIT_RATIO + r * HIT_RATIO + gap);
+      rocks.push({ x: x, y: player.y - r * 2, r: r, speed: fallSpeed(), minGap: Infinity, passed: false });
+    },
+
+    // プレイヤーを横の位置 x に置く（画面のはしで確かめるテスト用）
+    movePlayerTo(x) {
+      player.x = x;
+      clampPlayer();
+    },
+
+    // 表示中の「ナイス！」の文字が、ゲーム画面のどこからどこまでにあるか（はみ出していないかのテスト用）
+    niceTextBoxes() {
+      ctx.font = popupFont();
+      return popups.filter((popup) => popup.nice).map((popup) => {
+        const textWidth = ctx.measureText(popup.text).width;
+        const x = popupDrawX(popup);
+        return { left: x - textWidth / 2, right: x + textWidth / 2 };
+      });
     },
 
     // 同じように🍓を1つ落とす
@@ -816,7 +914,13 @@ if (new URLSearchParams(location.search).get('test') === '1') {
         width: width,
         rocks: rocks.length,
         berries: berries.length,
-        popups: popups.length, // 「+50」の文字を表示している数
+        popups: popups.filter((popup) => !popup.nice).length, // 「+50」の文字を表示している数
+        nicePopups: popups.filter((popup) => popup.nice).length, // 「ナイス！」の文字を表示している数
+        niceCount: niceCount,           // 「ナイス！」が起きた回数
+        nicePopupCount: nicePopupCount, // 「ナイス！」の文字を出した回数（まとめたぶんは数えない）
+        nearMissCount: nearMissCount,   // ぎりぎりでよけた回数（AIモードでも数える）
+        niceGapRatio: NICE_GAP_RATIO,
+        niceScore: NICE_SCORE,
       };
     },
 
