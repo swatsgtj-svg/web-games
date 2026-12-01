@@ -452,29 +452,30 @@ test('ナイス6：AIモードでは「ナイス！」が表示されず、AIの
 });
 
 test('ナイス7：スマホ幅（375px）でも「ナイス！」の表示がはみ出さない', async ({ page }) => {
-  // 画面の左はし・まん中・右はしで「ナイス！」を出して、文字がゲーム画面の中に収まっているかを調べる
+  // 画面の左はし・まん中・右はしで「ナイス！」を出して、文字がゲーム画面の中に収まっているかを調べる。
+  // 遅いパソコンでも、調べる前に文字が消えてしまわないように、自動の画面更新を止めて
+  // ゲームの時間を手で進め、「ナイス！」が出たらその場で（同じ呼び出しの中で）文字の位置を読む。
+  // playing・stepWorld は dodge/script.js の中の名前で、テストからそのまま使っている
   for (const where of ['left', 'center', 'right']) {
-    await startQuiet(page);
-    const s0 = await gameState(page);
-    const x = where === 'left' ? 0 : where === 'right' ? s0.width : s0.width / 2;
-    await page.evaluate((x) => window.dodgeTest.movePlayerTo(x), x);
-    // はしにいるときは、画面の内がわに💩を落とす
-    const side = where === 'right' ? -1 : 1;
-    await page.evaluate((side) => window.dodgeTest.dropRockBeside(0.1, side), side);
-    await expect.poll(async () => (await gameState(page)).nicePopups, { timeout: 3000 }).toBe(1);
-
-    const s = await gameState(page);
-    const boxes = await page.evaluate(() => window.dodgeTest.niceTextBoxes());
-    expect(boxes.length).toBe(1);
-    expect(boxes[0].left).toBeGreaterThanOrEqual(0);
-    expect(boxes[0].right).toBeLessThanOrEqual(s.width);
+    const result = await page.evaluate((where) => {
+      window.dodgeTest.startQuiet();
+      playing = false; // 自動の画面更新を止める
+      const width = window.dodgeTest.state().width;
+      window.dodgeTest.movePlayerTo(where === 'left' ? 0 : where === 'right' ? width : width / 2);
+      // はしにいるときは、画面の内がわに💩を落とす
+      window.dodgeTest.dropRockBeside(0.1, where === 'right' ? -1 : 1);
+      for (let step = 0; step < 300 && window.dodgeTest.state().nicePopups === 0; step++) stepWorld(1 / 60);
+      return { width: width, boxes: window.dodgeTest.niceTextBoxes() };
+    }, where);
+    expect(result.boxes.length, where).toBe(1);
+    expect(result.boxes[0].left, where).toBeGreaterThanOrEqual(0);
+    expect(result.boxes[0].right, where).toBeLessThanOrEqual(result.width);
     // ページ全体も横にはみ出していない
     const sizes = await page.evaluate(() => ({
       pageWidth: document.documentElement.scrollWidth,
       screenWidth: window.innerWidth,
     }));
     expect(sizes.pageWidth).toBeLessThanOrEqual(sizes.screenWidth);
-    await waitRocksGone(page);
   }
 });
 
