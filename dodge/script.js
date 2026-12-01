@@ -373,11 +373,10 @@ function stepWorld(dt) {
     spawnTimer += spawnInterval();
   }
 
-  // 玉を落とす。画面の下まで行ったものは消す
+  // 玉を落とす。画面の下まで行ったものは、「ナイス！」の判定をすませてから、この関数の最後で消す
   for (const rock of rocks) {
     rock.y += rock.speed * dt;
   }
-  rocks = rocks.filter((rock) => rock.y - rock.r < height);
 
   // 時間が来たらいちごを出す
   berryTimer -= dt;
@@ -409,6 +408,8 @@ function stepWorld(dt) {
 
   const hit = rocks.some(hits);
   if (!hit) checkNearMisses(); // 当たったとき（ゲームオーバー）は「ナイス！」を出さない
+  // 画面の下まで行った💩を消す。判定より先に消すと、速い💩が判定されないまま消えてしまうので、判定のあとで消す
+  rocks = rocks.filter((rock) => rock.y - rock.r < height);
   return hit;
 }
 

@@ -328,7 +328,8 @@ test('ナイス1：ぎりぎりでよけたとき、「ナイス！」が表示�
     await expect.poll(async () => (await gameState(page)).niceCount, { timeout: 3000 }).toBe(1);
     const s = await gameState(page);
     expect(s.playing).toBe(true);    // 当たっていない
-    expect(s.nicePopups).toBe(1);    // 「ナイス！」が表示されている（0.8秒で消えるので、起きた直後に見る）
+    // 「ナイス！」の文字を1回出した（表示は0.8秒で消えるので、表示中の数ではなく「出した回数」で確かめる）
+    expect(s.nicePopupCount).toBe(1);
     expect(bonusOf(s)).toBe(5);      // +5点
     await expect.poll(async () => Number(await page.locator('#score').textContent())).toBeGreaterThanOrEqual(5);
     await waitRocksGone(page);
@@ -474,5 +475,32 @@ test('ナイス7：スマホ幅（375px）でも「ナイス！」の表示が�
     }));
     expect(sizes.pageWidth).toBeLessThanOrEqual(sizes.screenWidth);
     await waitRocksGone(page);
+  }
+});
+
+test('ナイス8：💩が速く、1コマが長い（1秒30コマ・20コマ）ときも、ぎりぎりの判定が飛ばされない', async ({ page }) => {
+  // 自動で動く画面更新を止めて、ゲームの時間を決まったきざみ（dt）で手で進める。
+  // 💩がいちばん速くなる経過40秒にして、💩の高さを少しずつずらしながら20回ずつ試す
+  // （コマとコマのあいだに、ちょうど判定の場所を飛びこえてしまう高さがあっても見つけられるように）。
+  // playing・elapsed・rocks・stepWorld は dodge/script.js の中の名前で、テストからそのまま使っている
+  for (const fps of [30, 20]) {
+    const results = await page.evaluate((fps) => {
+      const dt = 1 / fps;
+      const counts = [];
+      for (let i = 0; i < 20; i++) {
+        window.dodgeTest.startQuiet();
+        playing = false; // 自動の画面更新を止める
+        elapsed = 40;
+        window.dodgeTest.dropRockBeside(0.1, i % 2 === 0 ? 1 : -1);
+        const rock = rocks[rocks.length - 1];
+        rock.y -= rock.speed * dt * (i / 20); // 高さを 1コマぶんの 0〜95% ずらす
+        let hit = false;
+        for (let step = 0; step < 200 && rocks.length > 0 && !hit; step++) hit = stepWorld(dt);
+        counts.push(hit ? -1 : window.dodgeTest.state().niceCount);
+      }
+      return counts;
+    }, fps);
+    // 20回すべて、当たらずに「ナイス！」が1回ずつ起きている
+    expect(results, `1秒${fps}コマ`).toEqual(new Array(20).fill(1));
   }
 });
